@@ -1,0 +1,276 @@
+<!--
+  templates/chat.html — Main AI Chat Interface
+  =============================================
+  Extends base.html.
+
+  LAYOUT: Two-panel design
+    ┌─────────────┬────────────────────────────────────────┐
+    │  SIDEBAR    │         CHAT AREA                      │
+    │  • Project  │  [message bubbles]                     │
+    │    info     │                                        │
+    │  • Session  │  ┌──────────────────────────────────┐ │
+    │    history  │  │ Input box         [Send ↵]       │ │
+    │  • New chat │  └──────────────────────────────────┘ │
+    └─────────────┴────────────────────────────────────────┘
+
+  JINJA2 VARIABLES AVAILABLE (from routes/chat.py):
+    project    — Project ORM object
+    session    — Active ChatSession ORM object (or None)
+    sessions   — All sessions for this project
+    not_ready  — bool: True if project is still processing
+
+  HOW CHAT WORKS (frontend → backend → frontend):
+    1. User types a question and presses Enter or Send.
+    2. chat.js captures the event and calls sendMessage().
+    3. sendMessage() POSTs JSON to /chat/<id>/message.
+    4. Flask routes/chat.py calls rag.chain.ask().
+    5. ask() queries FAISS → builds prompt → calls Gemini.
+    6. Flask returns { answer, sources, message_id }.
+    7. chat.js renders the answer using marked.js (Markdown → HTML).
+    8. Source badges are appended below the answer.
+-->
+{% extends "base.html" %}
+
+{% block title %}Chat — {{ project.name }} | CodeMind AI{% endblock %}
+
+{% block head %}
+<!-- Highlight.js for syntax-highlighted code blocks in Gemini's answers -->
+<link rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+{% endblock %}
+
+{% block content %}
+
+<!-- ============================================================
+     NOT-READY WARNING (shown if project is still indexing)
+     ============================================================ -->
+{% if not_ready %}
+<div class="container mt-5 pt-5">
+    <div class="glass-card p-5 text-center">
+        <div class="display-1 mb-3">⏳</div>
+        <h2>Project is still processing</h2>
+        <p class="text-muted">
+            Status: <strong>{{ project.status }}</strong><br>
+            {% if project.status == 'error' %}
+                Error: {{ project.error_message }}
+            {% else %}
+                Please wait while we index your codebase…
+            {% endif %}
+        </p>
+        <a href="{{ url_for('main.index') }}" class="btn btn-primary-gradient mt-3">
+            ← Back to Projects
+        </a>
+    </div>
+</div>
+{% else %}
+
+<!-- ============================================================
+     MAIN CHAT LAYOUT
+     ============================================================ -->
+<div class="chat-layout">
+
+    <!-- ========================================================
+         SIDEBAR
+         ======================================================== -->
+    <aside class="chat-sidebar" id="chatSidebar">
+
+        <!-- Project info header -->
+        <div class="sidebar-header">
+            <div class="project-avatar">
+                {% if project.framework and 'Flask' in project.framework %}🐍
+                {% elif project.framework and 'React' in project.framework %}⚛️
+                {% elif project.framework and 'Java' in project.framework %}☕
+                {% else %}📁{% endif %}
+            </div>
+            <div class="project-info">
+                <!-- project.name is the sanitised ZIP name stored in DB -->
+                <h6 class="mb-0 project-name-sm">{{ project.name }}</h6>
+                <small class="text-muted">
+                    {{ project.framework or 'Unknown' }} ·
+                    {{ project.file_count }} files
+                </small>
+            </div>
+        </div>
+
+        <!-- Sidebar navigation links -->
+        <div class="sidebar-nav">
+            <a href="{{ url_for('analysis.analysis_page', project_id=project.id) }}"
+               class="sidebar-link">
+                <i class="bi bi-diagram-3 me-2"></i>Architecture
+            </a>
+            <a href="{{ url_for('main.index') }}" class="sidebar-link">
+                <i class="bi bi-grid me-2"></i>All Projects
+            </a>
+        </div>
+
+        <!-- New Conversation button -->
+        <div class="px-3 mb-3">
+            <!-- Calls chat.js newConversation() which POSTs to /chat/<id>/new-session -->
+            <button class="btn btn-new-chat w-100" id="newChatBtn"
+                    onclick="newConversation({{ project.id }})">
+                <i class="bi bi-plus-circle me-2"></i>New Conversation
+            </button>
+        </div>
+
+        <!-- Session history list -->
+        <div class="sidebar-section-label">CONVERSATIONS</div>
+        <div class="session-list" id="sessionList">
+            <!-- Loop over sessions (newest first from route) -->
+            {% for sess in sessions %}
+            <div class="session-item {% if sess.id == session.id %}active{% endif %}"
+                 id="session-{{ sess.id }}"
+                 onclick="loadSession({{ project.id }}, {{ sess.id }})">
+                <i class="bi bi-chat-left-text me-2"></i>
+                <!-- Display session title (first 40 chars) -->
+                <span class="session-title">
+                    {{ sess.title[:40] }}{% if sess.title|length > 40 %}…{% endif %}
+                </span>
+            </div>
+            {% endfor %}
+        </div>
+
+        <!-- Sidebar footer: suggestion questions -->
+        <div class="sidebar-footer">
+            <div class="sidebar-section-label">TRY ASKING</div>
+            <!-- Each chip calls chat.js askSuggestion() with the text -->
+            <div class="suggestion-chips">
+                <button class="chip" onclick="askSuggestion('Which file handles login?')">
+                    Which file handles login?
+                </button>
+                <button class="chip" onclick="askSuggestion('Show all API routes')">
+                    Show all API routes
+                </button>
+                <button class="chip" onclick="askSuggestion('Explain the authentication flow')">
+                    Explain the authentication flow
+                </button>
+                <button class="chip" onclick="askSuggestion('Which database tables are used?')">
+                    Which database tables are used?
+                </button>
+                <button class="chip" onclick="askSuggestion('Trace request flow from route to DB')">
+                    Trace request flow to DB
+                </button>
+            </div>
+        </div>
+
+    </aside><!-- /chat-sidebar -->
+
+    <!-- ========================================================
+         MAIN CHAT AREA
+         ======================================================== -->
+    <main class="chat-main">
+
+        <!-- Chat header bar -->
+        <div class="chat-header">
+            <!-- Hamburger to toggle sidebar on mobile -->
+            <button class="btn btn-icon d-lg-none me-2" id="sidebarToggle"
+                    onclick="document.getElementById('chatSidebar').classList.toggle('show')">
+                <i class="bi bi-list"></i>
+            </button>
+            <div>
+                <h5 class="mb-0" id="chatTitle">
+                    <!-- Jinja2: session.title from the active ChatSession row -->
+                    {{ session.title }}
+                </h5>
+                <small class="text-muted">
+                    <!-- project.chunk_count: how many FAISS chunks are indexed -->
+                    {{ project.chunk_count }} code chunks indexed ·
+                    <span class="status-dot status-ready"></span> Ready
+                </small>
+            </div>
+        </div>
+
+        <!-- ======================================================
+             MESSAGE CONTAINER
+             ======================================================
+             chat.js renders messages into this div.
+             Each message is a `.message` div with role class. -->
+        <div class="messages-container" id="messagesContainer">
+
+            <!-- Welcome message shown when conversation is empty -->
+            <div class="welcome-message" id="welcomeMessage">
+                <div class="welcome-icon">🤖</div>
+                <h3>Ask me about <span class="gradient-text">{{ project.name }}</span></h3>
+                <p class="text-muted">
+                    I've analysed {{ project.file_count }} files and
+                    {{ project.chunk_count }} code chunks.<br>
+                    Ask anything — I'll cite the exact files and line numbers.
+                </p>
+            </div>
+
+            <!-- Messages are injected here by chat.js loadSession() and sendMessage() -->
+        </div>
+
+        <!-- ======================================================
+             TYPING INDICATOR (hidden until AI is responding)
+             ====================================================== -->
+        <div class="typing-indicator d-none" id="typingIndicator">
+            <div class="typing-bubble">
+                <div class="typing-avatar">🤖</div>
+                <div class="typing-dots">
+                    <span></span><span></span><span></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- ======================================================
+             INPUT AREA
+             ====================================================== -->
+        <div class="chat-input-area">
+            <div class="input-wrapper">
+
+                <!-- Textarea for the user's question.
+                     Enter sends (handled in chat.js), Shift+Enter = newline. -->
+                <textarea
+                    id="queryInput"
+                    class="chat-input"
+                    placeholder="Ask about the codebase… (Enter to send, Shift+Enter for new line)"
+                    rows="1"
+                    autocomplete="off"
+                    aria-label="Chat input"
+                ></textarea>
+
+                <!-- Send button — calls chat.js sendMessage() -->
+                <button class="send-btn" id="sendBtn"
+                        onclick="sendMessage()"
+                        aria-label="Send message"
+                        title="Send (Enter)">
+                    <i class="bi bi-send-fill"></i>
+                </button>
+
+            </div>
+
+            <!-- Character count & model info -->
+            <div class="input-footer">
+                <small class="text-muted">
+                    <i class="bi bi-stars me-1"></i>Gemini 1.5 Flash ·
+                    FAISS vector search ·
+                    <span id="charCount">0</span> chars
+                </small>
+            </div>
+        </div>
+
+    </main><!-- /chat-main -->
+
+</div><!-- /chat-layout -->
+
+{% endif %}
+
+<!--
+  Hidden data attributes pass Python values to JavaScript.
+  JavaScript reads these with:
+    document.getElementById('chatData').dataset.projectId
+-->
+<div id="chatData"
+     data-project-id="{{ project.id }}"
+     data-session-id="{{ session.id if session else '' }}"
+     style="display:none;">
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<!-- highlight.js for code blocks inside AI answers -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<!-- Our chat-specific JS (fetch API calls, message rendering) -->
+<script src="{{ url_for('static', filename='js/chat.js') }}"></script>
+{% endblock %}

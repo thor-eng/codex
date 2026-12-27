@@ -1,0 +1,292 @@
+<!--
+  templates/analysis.html — Architecture Analysis Page
+  =====================================================
+  Extends base.html.
+
+  JINJA2 VARIABLES (from routes/analysis.py):
+    project   — Project ORM object
+    apis_list — Python list of detected API route strings
+
+  This page presents the static analysis results generated
+  by services/analyzer.py:
+    • Framework detection
+    • Database detection
+    • API endpoints list
+    • Project summary
+    • File statistics
+-->
+{% extends "base.html" %}
+
+{% block title %}Analysis — {{ project.name }} | CodeMind AI{% endblock %}
+
+{% block content %}
+<div class="container py-5" style="margin-top:60px;">
+
+    <!-- Breadcrumb navigation -->
+    <nav aria-label="breadcrumb" class="mb-4">
+        <ol class="breadcrumb">
+            <li class="breadcrumb-item">
+                <a href="{{ url_for('main.index') }}">Home</a>
+            </li>
+            <li class="breadcrumb-item">
+                <a href="{{ url_for('chat.chat_page', project_id=project.id) }}">
+                    {{ project.name }}
+                </a>
+            </li>
+            <li class="breadcrumb-item active">Architecture Analysis</li>
+        </ol>
+    </nav>
+
+    <!-- Page header -->
+    <div class="d-flex justify-content-between align-items-center mb-5 flex-wrap gap-3">
+        <div>
+            <h1 class="page-title">
+                <i class="bi bi-diagram-3 me-2"></i>Architecture Analysis
+            </h1>
+            <p class="text-muted">
+                Static analysis of <strong>{{ project.name }}</strong> ·
+                {{ project.file_count }} files · {{ project.chunk_count }} indexed chunks
+            </p>
+        </div>
+        <div class="d-flex gap-2">
+            <!-- Re-run analysis button → POST /analysis/<id>/rerun -->
+            <form action="{{ url_for('analysis.rerun_analysis', project_id=project.id) }}"
+                  method="POST" class="d-inline">
+                <button type="submit" class="btn btn-outline-primary btn-sm">
+                    <i class="bi bi-arrow-clockwise me-1"></i>Re-run Analysis
+                </button>
+            </form>
+            <!-- Chat button -->
+            <a href="{{ url_for('chat.chat_page', project_id=project.id) }}"
+               class="btn btn-primary-gradient btn-sm">
+                <i class="bi bi-chat-dots me-1"></i>Chat with Code
+            </a>
+        </div>
+    </div>
+
+    <!-- ============================================================
+         STATS ROW
+         ============================================================
+         Four metric cards in a responsive Bootstrap row. -->
+    <div class="row g-4 mb-5">
+
+        <!-- Files indexed -->
+        <div class="col-sm-6 col-lg-3">
+            <div class="glass-card stat-card p-4 text-center">
+                <div class="stat-icon">📄</div>
+                <div class="stat-value">{{ project.file_count or 0 }}</div>
+                <div class="stat-label">Files Indexed</div>
+            </div>
+        </div>
+
+        <!-- Chunks (FAISS vectors) -->
+        <div class="col-sm-6 col-lg-3">
+            <div class="glass-card stat-card p-4 text-center">
+                <div class="stat-icon">🧩</div>
+                <div class="stat-value">{{ project.chunk_count or 0 }}</div>
+                <div class="stat-label">Code Chunks</div>
+            </div>
+        </div>
+
+        <!-- API routes detected -->
+        <div class="col-sm-6 col-lg-3">
+            <div class="glass-card stat-card p-4 text-center">
+                <div class="stat-icon">🔗</div>
+                <div class="stat-value">{{ apis_list | length }}</div>
+                <div class="stat-label">API Routes</div>
+            </div>
+        </div>
+
+        <!-- Status badge -->
+        <div class="col-sm-6 col-lg-3">
+            <div class="glass-card stat-card p-4 text-center">
+                <div class="stat-icon">✅</div>
+                <div class="stat-value">
+                    {% if project.status == 'ready' %}Ready{% else %}{{ project.status }}{% endif %}
+                </div>
+                <div class="stat-label">Index Status</div>
+            </div>
+        </div>
+
+    </div><!-- /stats row -->
+
+    <!-- ============================================================
+         MAIN ANALYSIS CONTENT
+         ============================================================ -->
+    <div class="row g-4">
+
+        <!-- LEFT COLUMN: Summary + Framework + DB -->
+        <div class="col-lg-7">
+
+            <!-- Project Summary Card -->
+            {% if project.summary %}
+            <div class="glass-card p-4 mb-4">
+                <h2 class="card-section-title mb-3">
+                    <i class="bi bi-file-text me-2"></i>Project Summary
+                </h2>
+                <!-- project.summary is the paragraph from analyzer._compose_summary() -->
+                <p class="text-muted lh-lg">{{ project.summary }}</p>
+            </div>
+            {% endif %}
+
+            <!-- Framework & DB Card -->
+            <div class="glass-card p-4 mb-4">
+                <h2 class="card-section-title mb-3">
+                    <i class="bi bi-stack me-2"></i>Tech Stack Detected
+                </h2>
+                <div class="row g-3">
+
+                    <!-- Framework -->
+                    <div class="col-sm-6">
+                        <div class="tech-item">
+                            <div class="tech-label">
+                                <i class="bi bi-code-slash me-2"></i>Framework
+                            </div>
+                            <div class="tech-value">
+                                {% if project.framework and project.framework != 'Unknown' %}
+                                    <!-- Split comma-separated frameworks into individual badges -->
+                                    {% for fw in project.framework.split(', ') %}
+                                    <span class="tech-badge">{{ fw.strip() }}</span>
+                                    {% endfor %}
+                                {% else %}
+                                    <span class="text-muted">Not detected</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Database -->
+                    <div class="col-sm-6">
+                        <div class="tech-item">
+                            <div class="tech-label">
+                                <i class="bi bi-database me-2"></i>Database
+                            </div>
+                            <div class="tech-value">
+                                {% if project.db_info and project.db_info != 'Not detected' %}
+                                    {% for db_name in project.db_info.split(', ') %}
+                                    <span class="tech-badge tech-badge-db">{{ db_name.strip() }}</span>
+                                    {% endfor %}
+                                {% else %}
+                                    <span class="text-muted">Not detected</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                </div><!-- /row -->
+            </div><!-- /tech card -->
+
+            <!-- API Routes Card -->
+            {% if apis_list %}
+            <div class="glass-card p-4">
+                <h2 class="card-section-title mb-3">
+                    <i class="bi bi-signpost-split me-2"></i>
+                    API Routes Detected
+                    <span class="badge bg-primary ms-2">{{ apis_list | length }}</span>
+                </h2>
+                <div class="api-routes-list">
+                    <!-- Loop over the routes list from analyzer._extract_routes() -->
+                    {% for route in apis_list %}
+                    <div class="api-route-item">
+                        <!-- Try to detect HTTP method from route string -->
+                        {% if 'get' in route.lower() %}
+                            <span class="method-badge method-get">GET</span>
+                        {% elif 'post' in route.lower() %}
+                            <span class="method-badge method-post">POST</span>
+                        {% elif 'put' in route.lower() or 'patch' in route.lower() %}
+                            <span class="method-badge method-put">PUT</span>
+                        {% elif 'delete' in route.lower() %}
+                            <span class="method-badge method-delete">DELETE</span>
+                        {% else %}
+                            <span class="method-badge method-route">ROUTE</span>
+                        {% endif %}
+                        <!-- Route path string -->
+                        <code class="route-path">{{ route }}</code>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+        </div><!-- /left column -->
+
+        <!-- RIGHT COLUMN: Quick actions + chat suggestions -->
+        <div class="col-lg-5">
+
+            <!-- Quick Questions Card -->
+            <div class="glass-card p-4 mb-4">
+                <h2 class="card-section-title mb-3">
+                    <i class="bi bi-lightning me-2"></i>Quick Questions
+                </h2>
+                <p class="text-muted small mb-3">
+                    Click any question to open the chat and ask it instantly.
+                </p>
+                <div class="d-flex flex-column gap-2">
+                    <!-- Each link pre-fills the chat with a common question via URL param -->
+                    <a href="{{ url_for('chat.chat_page', project_id=project.id) }}?q=Which+file+handles+login"
+                       class="quick-question-btn">
+                        <i class="bi bi-lock me-2"></i>Which file handles login?
+                    </a>
+                    <a href="{{ url_for('chat.chat_page', project_id=project.id) }}?q=Show+all+API+routes"
+                       class="quick-question-btn">
+                        <i class="bi bi-signpost me-2"></i>Show all API routes
+                    </a>
+                    <a href="{{ url_for('chat.chat_page', project_id=project.id) }}?q=Explain+authentication+flow"
+                       class="quick-question-btn">
+                        <i class="bi bi-shield-check me-2"></i>Explain authentication flow
+                    </a>
+                    <a href="{{ url_for('chat.chat_page', project_id=project.id) }}?q=Which+database+tables+are+used"
+                       class="quick-question-btn">
+                        <i class="bi bi-table me-2"></i>Which database tables are used?
+                    </a>
+                    <a href="{{ url_for('chat.chat_page', project_id=project.id) }}?q=How+does+image+upload+work"
+                       class="quick-question-btn">
+                        <i class="bi bi-image me-2"></i>How does image upload work?
+                    </a>
+                    <a href="{{ url_for('chat.chat_page', project_id=project.id) }}?q=Trace+request+flow+from+route+to+database"
+                       class="quick-question-btn">
+                        <i class="bi bi-arrow-right-circle me-2"></i>Trace route → database flow
+                    </a>
+                </div>
+            </div>
+
+            <!-- Project metadata card -->
+            <div class="glass-card p-4">
+                <h2 class="card-section-title mb-3">
+                    <i class="bi bi-info-circle me-2"></i>Project Info
+                </h2>
+                <table class="table table-sm table-borderless text-muted mb-0">
+                    <tbody>
+                        <tr>
+                            <td><strong>Name</strong></td>
+                            <td>{{ project.name }}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Uploaded</strong></td>
+                            <!-- project.created_at is a Python datetime; strftime formats it -->
+                            <td>{{ project.created_at.strftime('%b %d, %Y %H:%M') if project.created_at else 'N/A' }}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Status</strong></td>
+                            <td>
+                                <span class="badge {% if project.status == 'ready' %}bg-success{% else %}bg-warning{% endif %}">
+                                    {{ project.status }}
+                                </span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td><strong>Files</strong></td>
+                            <td>{{ project.file_count }}</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Chunks</strong></td>
+                            <td>{{ project.chunk_count }}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+        </div><!-- /right column -->
+    </div><!-- /main row -->
+</div><!-- /container -->
+{% endblock %}

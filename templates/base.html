@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<!--
+  templates/base.html — Master layout template
+  =============================================
+  ALL other templates extend this one using Jinja2's template
+  inheritance.
+
+  This base template provides:
+    • Bootstrap 5 CSS + JS (via CDN)
+    • Google Fonts (Inter)
+    • Our custom style.css
+    • Responsive navbar with project navigation
+    • Flash message display (success/error notifications)
+    • Named blocks that child templates can override:
+        title, head, content, and scripts blocks.
+
+  HOW JINJA2 TEMPLATE INHERITANCE WORKS:
+    1. Child template calls &#123;% extends "base.html" %}
+    2. Child fills in &#123;% block content %}...&#123;% endblock %}
+    3. Jinja2 renders base.html, substituting child blocks
+       where the base has matching &#123;% block %} tags.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <!-- viewport: ensures responsive layout on mobile devices -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- SEO: descriptive title for each page (child overrides this) -->
+    <title>{% block title %}AI Codebase Assistant{% endblock %}</title>
+
+    <!-- SEO: meta description -->
+    <meta name="description" content="AI-powered codebase analysis and chat assistant using RAG, FAISS, and Gemini.">
+
+    <!-- ---- Bootstrap 5 CSS (CDN) ----
+         Bootstrap provides a responsive grid system, pre-built
+         components (cards, modals, badges), and utility classes. -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
+          rel="stylesheet">
+
+    <!-- ---- Bootstrap Icons (CDN) ----
+         Icon font used throughout the UI (e.g., bi-upload, bi-chat). -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css"
+          rel="stylesheet">
+
+    <!-- ---- Google Fonts: Inter ----
+         Modern, clean sans-serif typeface used as the primary font. -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+          rel="stylesheet">
+
+    <!-- ---- Our custom CSS ---- -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+
+    <!-- Block for child-template-specific <head> content (extra CSS etc.) -->
+    {% block head %}{% endblock %}
+</head>
+<body>
+
+<!-- ============================================================
+     NAVBAR
+     ============================================================
+     Bootstrap's fixed-top navbar stays visible while scrolling.
+     Contains:
+       • Brand logo/name (links to home)
+       • Navigation links to home and (if on a project) analysis
+       • Hamburger menu for small screens
+     ============================================================ -->
+<nav class="navbar navbar-expand-lg navbar-dark fixed-top" id="mainNav">
+    <div class="container-fluid px-4">
+
+        <!-- Brand — clicking takes user to the home page -->
+        <a class="navbar-brand d-flex align-items-center gap-2" href="{{ url_for('main.index') }}">
+            <!-- Unicode brain emoji as a simple icon -->
+            <span class="brand-icon">🧠</span>
+            <span class="brand-text">CodeMind AI</span>
+        </a>
+
+        <!-- Hamburger button — visible only on small screens (Bootstrap: d-lg-none) -->
+        <button class="navbar-toggler" type="button"
+                data-bs-toggle="collapse" data-bs-target="#navbarNav"
+                aria-controls="navbarNav" aria-expanded="false"
+                aria-label="Toggle navigation">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+
+        <!-- Collapsible nav links -->
+        <div class="collapse navbar-collapse" id="navbarNav">
+            <ul class="navbar-nav ms-auto align-items-center gap-1">
+
+                <!-- Home link -->
+                <li class="nav-item">
+                    <a class="nav-link" href="{{ url_for('main.index') }}">
+                        <i class="bi bi-house-door me-1"></i>Home
+                    </a>
+                </li>
+
+                <!-- Conditional: show project-specific links if project is in context.
+                     `project` is passed from chat.py and analysis.py templates. -->
+                {% if project is defined and project %}
+                <li class="nav-item">
+                    <a class="nav-link" href="{{ url_for('chat.chat_page', project_id=project.id) }}">
+                        <i class="bi bi-chat-dots me-1"></i>Chat
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link" href="{{ url_for('analysis.analysis_page', project_id=project.id) }}">
+                        <i class="bi bi-diagram-3 me-1"></i>Analysis
+                    </a>
+                </li>
+                {% endif %}
+
+                <!-- GitHub-style badge showing app version -->
+                <li class="nav-item ms-2">
+                    <span class="badge bg-gradient-primary px-3 py-2">
+                        <i class="bi bi-stars me-1"></i>Gemini Powered
+                    </span>
+                </li>
+            </ul>
+        </div>
+    </div>
+</nav>
+
+<!-- ============================================================
+     FLASH MESSAGES
+     ============================================================
+     Flask's flash() system passes one-time notification messages
+     between requests (after a redirect).  Here we iterate over
+     all pending flash messages and display them as Bootstrap alerts.
+
+     Categories map to Bootstrap colour classes:
+       success → alert-success (green)
+       danger  → alert-danger  (red)
+       warning → alert-warning (yellow)
+       info    → alert-info    (blue)
+     ============================================================ -->
+<div class="flash-container" style="margin-top: 70px;">
+    {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+            <!-- auto-dismiss flash messages after 5s via JS in style.css -->
+            <div class="alert alert-{{ category }} alert-dismissible fade show mx-4 mt-2"
+                 role="alert" id="flash-msg">
+                <i class="bi bi-info-circle me-2"></i>{{ message }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+</div>
+
+<!-- ============================================================
+     MAIN CONTENT AREA
+     ============================================================
+     Child templates fill this block.
+     The `pt-navbar` class adds padding-top to clear the fixed navbar. -->
+<main class="main-content">
+    {% block content %}{% endblock %}
+</main>
+
+<!-- ============================================================
+     FOOTER -->
+<footer class="app-footer text-center py-3">
+    <small class="text-muted">
+        CodeMind AI · Built with Flask, LangChain, FAISS &amp; Gemini
+        · <i class="bi bi-heart-fill text-danger"></i>
+    </small>
+</footer>
+
+<!-- ---- Bootstrap 5 JS Bundle (includes Popper for dropdowns/modals) ---- -->
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+
+<!-- ---- Marked.js — converts Markdown to HTML in the browser ----
+     Used by chat.js to render Gemini's markdown-formatted answers. -->
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+
+<!-- Block for child-template-specific scripts -->
+{% block scripts %}{% endblock %}
+
+<!-- Auto-dismiss flash alerts after 5 seconds -->
+<script>
+    // Find all flash alerts and hide them after 5000ms.
+    document.addEventListener("DOMContentLoaded", function () {
+        // querySelectorAll returns all elements with id="flash-msg".
+        // Note: duplicate IDs are poor practice; in a real app use a class.
+        const flashes = document.querySelectorAll("#flash-msg");
+        flashes.forEach(function (el) {
+            setTimeout(function () {
+                // Bootstrap's Alert.getInstance() gets the Bootstrap JS object,
+                // then .close() triggers the fade-out animation.
+                const bsAlert = bootstrap.Alert.getInstance(el) || new bootstrap.Alert(el);
+                bsAlert.close();
+            }, 5000);
+        });
+    });
+</script>
+
+</body>
+</html>

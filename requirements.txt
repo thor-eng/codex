@@ -1,0 +1,28 @@
+# ============================================================
+# requirements.txt — Python package dependencies
+# ============================================================
+# Install everything with:
+#   pip install -r requirements.txt
+#
+# Each package's role is explained below.
+# ============================================================
+
+# ------ Web Framework ------
+Flask==3.0.3                  # Core web framework: routing, request/response, templates
+Flask-SQLAlchemy==3.1.1       # SQLAlchemy ORM integration for Flask (models + migrations)
+python-dotenv==1.0.1          # Loads .env file into os.environ at startup
+
+# ------ AI / LangChain ------
+langchain==0.2.16                     # Core LangChain: chains, prompts, retrievers
+langchain-google-genai==1.0.10        # Google Gemini LLM + Embeddings via LangChain
+langchain-community==0.2.16           # Community integrations (FAISS loader helper)
+google-generativeai==0.7.2            # Google Generative AI Python SDK (used by langchain-google-genai)
+
+# ------ Vector Store ------
+faiss-cpu==1.9.0.post1        # Facebook AI Similarity Search — fast nearest-neighbor lookup
+
+# ------ File handling ------
+Werkzeug==3.0.3               # Flask dependency: secure file uploads, WSGI utilities
+
+# ------ Utilities ------
+tqdm==4.66.4                  # Progress bars (useful for large indexing loops)

@@ -1,0 +1,269 @@
+<!--
+  templates/index.html — Home / Upload page
+  ==========================================
+  Extends base.html.  Provides:
+    • Drag-and-drop ZIP upload card
+    • Upload progress indicator
+    • Project listing table with status badges
+
+  HOW THE UPLOAD WORKS (frontend side):
+    1. User drags a ZIP onto the drop zone (or clicks "Choose File").
+    2. upload.js intercepts the form submit.
+    3. It sends a fetch() POST to /upload/ with the file as FormData.
+    4. Flask responds immediately with { project_id, status_url }.
+    5. upload.js starts polling /upload/status/<id> every 2 seconds.
+    6. When status becomes "ready", JS redirects to /chat/<id>.
+
+  JINJA2 VARIABLES AVAILABLE:
+    projects — list of Project ORM objects (from routes/main.py)
+-->
+{% extends "base.html" %}
+
+{% block title %}CodeMind AI — Upload Your Codebase{% endblock %}
+
+{% block content %}
+
+<!-- ============================================================
+     HERO SECTION
+     ============================================================ -->
+<section class="hero-section">
+    <div class="container py-5">
+        <div class="row justify-content-center text-center mb-5">
+            <div class="col-lg-8">
+                <div class="hero-badge mb-3">
+                    <span class="badge-glow">✨ AI-Powered Code Analysis</span>
+                </div>
+                <h1 class="hero-title">
+                    Chat with Your<br>
+                    <span class="gradient-text">Codebase</span>
+                </h1>
+                <p class="hero-subtitle">
+                    Upload any project as a ZIP file. Our AI analyses the code using
+                    RAG (Retrieval-Augmented Generation) and lets you ask natural-language
+                    questions — powered by Google Gemini.
+                </p>
+
+                <!-- Stats row -->
+                <div class="hero-stats d-flex justify-content-center gap-4 mt-4 flex-wrap">
+                    <div class="stat-item">
+                        <span class="stat-number">9+</span>
+                        <span class="stat-label">File Types</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-number">RAG</span>
+                        <span class="stat-label">Powered</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-number">FAISS</span>
+                        <span class="stat-label">Vector Search</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- ============================================================
+             UPLOAD CARD
+             ============================================================ -->
+        <div class="row justify-content-center">
+            <div class="col-lg-7">
+                <div class="glass-card upload-card p-4">
+                    <h2 class="card-section-title mb-4">
+                        <i class="bi bi-cloud-upload me-2"></i>Upload Repository
+                    </h2>
+
+                    <!--
+                      UPLOAD FORM
+                      enctype="multipart/form-data" is REQUIRED for file uploads.
+                      The action points to /upload/ (upload_bp.upload_zip).
+                      upload.js intercepts submit and uses fetch() instead,
+                      so the form never actually does a full page refresh.
+                    -->
+                    <form id="uploadForm" enctype="multipart/form-data" novalidate>
+
+                        <!-- Drag-and-drop zone -->
+                        <div class="drop-zone" id="dropZone">
+                            <div class="drop-zone-content" id="dropContent">
+                                <div class="drop-icon">📦</div>
+                                <p class="drop-text">Drag &amp; drop your ZIP file here</p>
+                                <p class="drop-subtext">or</p>
+                                <!-- Hidden native file input — triggered by the button below -->
+                                <input type="file" id="fileInput" name="file"
+                                       accept=".zip" class="d-none">
+                                <label for="fileInput" class="btn btn-outline-primary btn-sm">
+                                    <i class="bi bi-folder2-open me-1"></i>Choose File
+                                </label>
+                            </div>
+
+                            <!-- File selected preview (hidden until file is picked) -->
+                            <div class="drop-zone-preview d-none" id="filePreview">
+                                <div class="file-preview-icon">🗜️</div>
+                                <p class="file-name mb-1" id="fileName"></p>
+                                <p class="file-size text-muted small" id="fileSize"></p>
+                            </div>
+                        </div>
+
+                        <!-- Supported extensions note -->
+                        <div class="supported-types mt-3">
+                            <small class="text-muted">
+                                <i class="bi bi-info-circle me-1"></i>
+                                Supports: .py .js .java .html .css .json .md .yaml .yml
+                            </small>
+                        </div>
+
+                        <!-- Submit button -->
+                        <div class="d-grid mt-3">
+                            <button type="submit" class="btn btn-primary-gradient btn-lg"
+                                    id="uploadBtn" disabled>
+                                <i class="bi bi-rocket-takeoff me-2"></i>
+                                Analyse Codebase
+                            </button>
+                        </div>
+
+                    </form>
+
+                    <!-- ============================================================
+                         PROGRESS SECTION (hidden until upload starts)
+                         ============================================================
+                         upload.js makes this visible and updates the text
+                         as it polls the /upload/status/<id> endpoint. -->
+                    <div class="upload-progress d-none mt-4" id="uploadProgress">
+                        <div class="progress-card">
+                            <div class="d-flex align-items-center mb-2">
+                                <!-- Spinning animation defined in style.css -->
+                                <div class="spinner-border spinner-border-sm text-primary me-2"
+                                     role="status" aria-hidden="true"></div>
+                                <span class="progress-label" id="progressLabel">
+                                    Uploading file...
+                                </span>
+                            </div>
+                            <!-- Bootstrap progress bar — width updated by upload.js -->
+                            <div class="progress progress-custom">
+                                <div class="progress-bar progress-bar-striped progress-bar-animated"
+                                     role="progressbar" style="width: 10%"
+                                     id="progressBar"
+                                     aria-valuenow="10" aria-valuemin="0" aria-valuemax="100">
+                                </div>
+                            </div>
+                            <div class="progress-steps mt-3" id="progressSteps">
+                                <!-- Steps are injected by upload.js -->
+                            </div>
+                        </div>
+                    </div>
+
+                </div><!-- /glass-card -->
+            </div>
+        </div><!-- /row -->
+    </div><!-- /container -->
+</section>
+
+<!-- ============================================================
+     EXISTING PROJECTS SECTION
+     ============================================================
+     Shown only if the user has previously uploaded projects.
+     `projects` is passed from routes/main.py → index().
+     &#123;% if projects %} is a Jinja2 conditional. -->
+{% if projects %}
+<section class="projects-section pb-5">
+    <div class="container">
+        <h2 class="section-title mb-4">
+            <i class="bi bi-folder2 me-2"></i>Your Projects
+        </h2>
+
+        <div class="row g-4">
+            <!-- Loop over each Project ORM object -->
+            {% for project in projects %}
+            <div class="col-md-6 col-lg-4">
+                <div class="project-card glass-card p-4 h-100">
+
+                    <!-- Status badge -->
+                    <div class="d-flex justify-content-between align-items-start mb-3">
+                        <div class="project-icon">
+                            <!-- Icon varies by detected framework -->
+                            {% if project.framework and 'Flask' in project.framework %}🐍
+                            {% elif project.framework and 'React' in project.framework %}⚛️
+                            {% elif project.framework and 'Java' in project.framework %}☕
+                            {% else %}📁{% endif %}
+                        </div>
+
+                        <!-- Status badge: colour depends on project.status -->
+                        {% if project.status == 'ready' %}
+                            <span class="badge badge-ready">
+                                <i class="bi bi-check-circle me-1"></i>Ready
+                            </span>
+                        {% elif project.status == 'processing' %}
+                            <span class="badge badge-processing">
+                                <i class="bi bi-hourglass-split me-1"></i>Processing
+                            </span>
+                        {% else %}
+                            <span class="badge badge-error">
+                                <i class="bi bi-exclamation-triangle me-1"></i>Error
+                            </span>
+                        {% endif %}
+                    </div>
+
+                    <!-- Project name and metadata -->
+                    <h3 class="project-name">{{ project.name }}</h3>
+                    <div class="project-meta mb-3">
+                        {% if project.framework %}
+                        <span class="meta-tag">
+                            <i class="bi bi-code-slash me-1"></i>{{ project.framework }}
+                        </span>
+                        {% endif %}
+                        {% if project.file_count %}
+                        <span class="meta-tag">
+                            <i class="bi bi-file-code me-1"></i>{{ project.file_count }} files
+                        </span>
+                        {% endif %}
+                        {% if project.chunk_count %}
+                        <span class="meta-tag">
+                            <i class="bi bi-layers me-1"></i>{{ project.chunk_count }} chunks
+                        </span>
+                        {% endif %}
+                    </div>
+
+                    <!-- Brief summary (truncated to 100 chars) -->
+                    {% if project.summary %}
+                    <p class="project-summary small text-muted mb-3">
+                        {{ project.summary[:100] }}{% if project.summary|length > 100 %}…{% endif %}
+                    </p>
+                    {% endif %}
+
+                    <!-- Action buttons -->
+                    <div class="project-actions d-flex gap-2 mt-auto flex-wrap">
+                        {% if project.status == 'ready' %}
+                        <!-- Chat button → routes to /chat/<id> -->
+                        <a href="{{ url_for('chat.chat_page', project_id=project.id) }}"
+                           class="btn btn-primary-gradient btn-sm flex-fill">
+                            <i class="bi bi-chat-dots me-1"></i>Chat
+                        </a>
+                        <!-- Analysis button → routes to /analysis/<id> -->
+                        <a href="{{ url_for('analysis.analysis_page', project_id=project.id) }}"
+                           class="btn btn-outline-info btn-sm flex-fill">
+                            <i class="bi bi-diagram-3 me-1"></i>Analysis
+                        </a>
+                        {% endif %}
+
+                        <!-- Delete button — POST via form (no JS needed) -->
+                        <form action="{{ url_for('upload.delete_project', project_id=project.id) }}"
+                              method="POST" class="d-inline"
+                              onsubmit="return confirm('Delete this project?');">
+                            <button type="submit" class="btn btn-outline-danger btn-sm">
+                                <i class="bi bi-trash"></i>
+                            </button>
+                        </form>
+                    </div>
+
+                </div><!-- /project-card -->
+            </div>
+            {% endfor %}
+        </div><!-- /row -->
+    </div><!-- /container -->
+</section>
+{% endif %}
+
+{% endblock %}
+
+<!-- Load our upload-specific JavaScript -->
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/upload.js') }}"></script>
+{% endblock %}
